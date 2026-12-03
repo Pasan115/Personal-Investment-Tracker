@@ -21,6 +21,8 @@ On first launch, create `investment-data.json` or open an existing valid file. E
 
 If a browser permission is revoked, the file is renamed or moved, or the app runs in a private window, choose **Open existing file** once more. The app stores only the file connection—not a copy of your financial data.
 
+On a hosted Vercel domain, choose **Open existing file** once on that domain and select your local `investment-data.json`. Browser file handles belong to the website origin, so a connection remembered on `localhost` cannot transfer to a Vercel address or another device. On later visits the app reopens the remembered file when permission remains granted; if permission needs renewal, use **Reconnect previous file** to grant it without selecting the path again. Use the same stable production domain rather than a different preview URL for each deployment.
+
 The app intentionally never deletes confirmed transactions. Sales use FIFO cost allocation, and market prices are entered manually and recorded as a price history.
 
 ## Checks

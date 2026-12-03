@@ -4,7 +4,7 @@ import { ArchiveRestore, ArrowDownToLine, ArrowUpFromLine, BanknoteArrowDown, Ba
 import { fifoCost, holdings, latestPrice, latestPriceRecord, money, totals } from './calculations'
 import { demoData, emptyData } from './demo'
 import { getLatestCseQuotes } from './cse'
-import { createFile, exportFile, importFile, openFile, restoreConnectedFile, save, supportsFileAccess } from './storage'
+import { createFile, exportFile, importFile, openFile, reconnectRememberedFile, rememberedFileName, restoreConnectedFile, save, supportsFileAccess } from './storage'
 import type { InvestmentData, Transaction, TransactionType } from './types'
 
 type Page = 'dashboard' | 'portfolio' | 'settings'
@@ -18,12 +18,13 @@ export default function App() {
   const [data, setData] = useState<InvestmentData>(() => emptyData())
   const [page, setPage] = useState<Page>('dashboard'), [tab, setTab] = useState('holdings')
   const [action, setAction] = useState<Action>(null), [fileName, setFileName] = useState<string | null>(null)
+  const [previousFileName, setPreviousFileName] = useState<string | null>(null)
   const [saveState, setSaveState] = useState<'saved'|'saving'|'unsaved'|'disconnected'|'failed'>('disconnected')
   const [collapsed, setCollapsed] = useState(false), [notice, setNotice] = useState<string | null>(null), [isDemo, setIsDemo] = useState(false), [isRestoring, setIsRestoring] = useState(true), [isRefreshingPrices, setIsRefreshingPrices] = useState(false), [lastPriceCheck, setLastPriceCheck] = useState<string | null>(null), [lastTradeTime, setLastTradeTime] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const priceRefreshInFlight = useRef(false)
   const attemptedInitialPriceRefresh = useRef(false)
-  useEffect(() => { let active = true; restoreConnectedFile().then(result => { if (active && result) { setData(result.data); setFileName(result.name); setSaveState('saved') } }).catch(() => { if (active) setSaveState('disconnected') }).finally(() => { if (active) setIsRestoring(false) }); return () => { active = false } }, [])
+  useEffect(() => { let active = true; restoreConnectedFile().then(async result => { if (!active) return; if (result) { setData(result.data); setFileName(result.name); setSaveState('saved') } else setPreviousFileName(await rememberedFileName()) }).catch(async () => { if (active) { setSaveState('disconnected'); setPreviousFileName(await rememberedFileName()) } }).finally(() => { if (active) setIsRestoring(false) }); return () => { active = false } }, [])
   const hs = useMemo(() => holdings(data), [data]), summary = useMemo(() => totals(data), [data])
   const commit = useCallback(async (next: InvestmentData) => {
     const prepared = { ...next, lastUpdated: new Date().toISOString() }
@@ -33,6 +34,7 @@ export default function App() {
   }, [fileName, isDemo])
   const makeFile = async () => { try { const initial = emptyData(); const name=await createFile(initial); setData(initial); setFileName(name); setIsDemo(false); setSaveState('saved'); setNotice('New investment file created and connected.') } catch (e) { if ((e as Error).name !== 'AbortError') setNotice((e as Error).message) } }
   const reconnect = async () => { try { const result=await openFile(); setData(result.data); setFileName(result.name); setIsDemo(false); setSaveState('saved'); setNotice(`Connected to ${result.name}.`) } catch(e) { if ((e as Error).name !== 'AbortError') setNotice((e as Error).message) } }
+  const reconnectPrevious = async () => { try { const result=await reconnectRememberedFile(); setData(result.data); setFileName(result.name); setPreviousFileName(null); setIsDemo(false); setSaveState('saved') } catch(e) { if ((e as Error).name !== 'AbortError') setNotice((e as Error).message) } }
   const manualImport = async (file?: File) => { if (!file) return; try { setData(await importFile(file)); setFileName(null); setIsDemo(false); setSaveState('unsaved'); setNotice('Validated data imported. Create or reconnect a file to enable auto-save.') } catch(e) { setNotice((e as Error).message) } }
   const add = (t: Transaction) => commit({ ...data, transactions: [...data.transactions, t] })
   const updatePrices = useCallback(async (updates: { symbol:string; price:number; source?: 'manual' | 'cse'; tradedAt?: string }[]) => {
@@ -83,13 +85,13 @@ export default function App() {
       {page==='settings' && <SettingsPage data={data} fileName={fileName} saveState={saveState} fileAccess={hasFileAccess} onCreate={makeFile} onOpen={reconnect} onExport={()=>exportFile(data)} onImport={()=>inputRef.current?.click()} onData={commit} onNotice={setNotice}/>} 
     </main>
     <input ref={inputRef} type="file" accept="application/json" className="hidden" onChange={e=>manualImport(e.target.files?.[0])}/>
-    {!isRestoring && !fileName && !isDemo && <Welcome onCreate={makeFile} onOpen={reconnect} onDemo={()=>{setData(demoData());setIsDemo(true);setSaveState('disconnected')}} fileAccess={hasFileAccess} onImport={()=>inputRef.current?.click()}/>} 
+    {!isRestoring && !fileName && !isDemo && <Welcome onCreate={makeFile} onOpen={reconnect} onReconnect={reconnectPrevious} previousFileName={previousFileName} onDemo={()=>{setData(demoData());setIsDemo(true);setSaveState('disconnected')}} fileAccess={hasFileAccess} onImport={()=>inputRef.current?.click()}/>} 
     {action && <ActionDialog action={action} data={data} hs={hs} onClose={()=>setAction(null)} onAdd={add} onPrices={updatePrices} onWatch={w=>commit({...data,watchlist:[...data.watchlist,w]})}/>} 
     {notice && <div className="toast"><Check size={18}/>{notice}<button onClick={()=>setNotice(null)}><X size={16}/></button></div>}
   </div>
 }
 
-function Welcome({onCreate,onOpen,onDemo,fileAccess,onImport}:{onCreate:()=>void;onOpen:()=>void;onDemo:()=>void;fileAccess:boolean;onImport:()=>void}) { return <div className="welcome-overlay"><section className="welcome"><div className="welcome-icon"><Landmark size={28}/></div><p className="eyebrow">WELCOME TO MYSHARE LEDGER</p><h2>Your private investment<br/>command centre.</h2><p>Keep your data in a local <b>investment-data.json</b> file. Nothing is sent to a server.</p>{fileAccess ? <><button className="primary full" onClick={onCreate}><FilePlus2 size={18}/> Create new investment file</button><button className="secondary full" onClick={onOpen}><FolderOpen size={18}/> Open existing file</button></> : <><button className="primary full" onClick={onImport}><Upload size={18}/> Import investment-data.json</button><p className="support-note">Your browser does not support direct file saving. You can export a backup whenever you need.</p></>}<button className="text-button" onClick={onDemo}>Explore safely with demo data <ChevronRight size={15}/></button></section></div> }
+function Welcome({onCreate,onOpen,onReconnect,previousFileName,onDemo,fileAccess,onImport}:{onCreate:()=>void;onOpen:()=>void;onReconnect:()=>void;previousFileName:string|null;onDemo:()=>void;fileAccess:boolean;onImport:()=>void}) { return <div className="welcome-overlay"><section className="welcome"><div className="welcome-icon"><Landmark size={28}/></div><p className="eyebrow">WELCOME TO MYSHARE LEDGER</p><h2>Your private investment<br/>command centre.</h2><p>Keep your data in a local <b>investment-data.json</b> file. Nothing is sent to a server.</p>{fileAccess ? <>{previousFileName && <button className="primary full" onClick={onReconnect}><FolderOpen size={18}/> Reconnect {previousFileName}</button>}<button className={previousFileName ? 'secondary full' : 'primary full'} onClick={onOpen}><FolderOpen size={18}/> Open existing file</button><button className="secondary full" onClick={onCreate}><FilePlus2 size={18}/> Create new investment file</button></> : <><button className="primary full" onClick={onImport}><Upload size={18}/> Import investment-data.json</button><p className="support-note">Your browser does not support direct file saving. You can export a backup whenever you need.</p></>}<button className="text-button" onClick={onDemo}>Explore safely with demo data <ChevronRight size={15}/></button></section></div> }
 
 function Dashboard({data,hs,summary,onAction,onPage}:{data:InvestmentData;hs:ReturnType<typeof holdings>;summary:ReturnType<typeof totals>;onAction:(a:Action)=>void;onPage:(p:Page)=>void}) {
  const cards=[['Total account value',summary.accountValue,'featured'],['Current market value',summary.marketValue],['Available cash',summary.cash],['Realized P/L — sold shares',summary.realized,summary.realized>=0?'profit':'loss'],['Overall net P/L',summary.net,summary.net>=0?'profit':'loss'],['Unrealized P/L',summary.unrealized,summary.unrealized>=0?'profit':'loss'],['Dividend income',summary.dividends]]

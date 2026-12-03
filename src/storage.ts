@@ -45,6 +45,21 @@ export async function restoreConnectedFile(): Promise<{ data: InvestmentData; na
   handle = stored
   return { data, name: stored.name }
 }
+export async function rememberedFileName(): Promise<string | null> {
+  try { return (await rememberedFile())?.name || null } catch { return null }
+}
+export async function reconnectRememberedFile(): Promise<{ data: InvestmentData; name: string }> {
+  const stored = await rememberedFile()
+  if (!stored) throw new Error('No previously selected file was found in this browser. Choose Open existing file.')
+  const permission = await stored.queryPermission({ mode: 'readwrite' })
+  if (permission !== 'granted' && await stored.requestPermission({ mode: 'readwrite' }) !== 'granted') {
+    throw new Error('File permission was not granted. Choose Open existing file to select it again.')
+  }
+  const data = JSON.parse(await (await stored.getFile()).text())
+  if (!validateData(data)) throw new Error('The remembered file is not valid investment data.')
+  handle = stored
+  return { data, name: stored.name }
+}
 export async function save(data: InvestmentData) { if (!handle) throw new Error('No connected file'); const writable=await handle.createWritable(); await writable.write(JSON.stringify({ ...data, lastUpdated: new Date().toISOString() }, null, 2)); await writable.close() }
 export async function importFile(file: File) { const data=JSON.parse(await file.text()); if (!validateData(data)) throw new Error('Invalid investment-data.json file.'); return data as InvestmentData }
 export function exportFile(data: InvestmentData) { const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)], { type: 'application/json' })); const a=document.createElement('a'); a.href=url; a.download='investment-data.json'; a.click(); URL.revokeObjectURL(url) }
