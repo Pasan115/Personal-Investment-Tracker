@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+
+# Personal financial records and local backups
+investment-data*.json
+backups/
